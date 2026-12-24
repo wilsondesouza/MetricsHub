@@ -15,6 +15,7 @@ from . import schema
 from .cache import TTLCache
 from .db import Database, quote_identifier
 from .errors import BadRequest
+from .redaction import RedactionPolicy
 from .settings import AppSettings
 
 DATETIME_HINTS = re.compile(r"(date|time|timestamp|created|updated|at$|dia|data|hora)", re.I)
@@ -85,9 +86,12 @@ def _numeric(value: Any) -> float | None:
 
 
 class ProfileService:
-    def __init__(self, settings: AppSettings, cache: TTLCache) -> None:
+    def __init__(
+        self, settings: AppSettings, cache: TTLCache, redaction: RedactionPolicy
+    ) -> None:
         self._settings = settings
         self._cache = cache
+        self._redaction = redaction
 
     # ------------------------------------------------------------------ #
     def profile(self, db_id: str, db: Database, table: str) -> dict[str, Any]:
@@ -111,14 +115,23 @@ class ProfileService:
         datetime_column = detect_datetime_column(columns, sample)
 
         profiles: list[dict[str, Any]] = []
+        redacted_names: list[str] = []
         for index, column in enumerate(columns):
             values = [row[index] for row in sample]
+            masked_values: list[Any] = []
+            for value in values:
+                masked = self._redaction.redact_value(db_id, column["name"], value)
+                masked_values.append(masked)
+                if masked is not value and not isinstance(value, (int, float)) and value is not None:
+                    if column["name"] not in redacted_names:
+                        redacted_names.append(column["name"])
             profiles.append(
-                self._profile_column(column, values, datetime_column == column["name"])
+                self._profile_column(column, masked_values, datetime_column == column["name"])
             )
 
         payload = {
             "table": table,
+            "redacted_columns": redacted_names,
             "row_total": total_rows,
             "sampled_rows": len(sample),
             "sampled": len(sample) < total_rows,
@@ -185,6 +198,7 @@ class ProfileService:
     # ------------------------------------------------------------------ #
     def timeline(
         self,
+        db_id: str,
         db: Database,
         table: str,
         *,
@@ -199,12 +213,19 @@ class ProfileService:
         names = [c["name"] for c in columns]
         if value_column not in names:
             raise BadRequest(f"Coluna de valor '{value_column}' não existe em '{table}'.")
+        if not self._redaction.filterable(db_id, value_column):
+            raise BadRequest(
+                f"A coluna '{value_column}' é mascarada e não pode ser agregada "
+                "(os valores revelariam o dado original)."
+            )
 
         sample = db.execute(
             f"SELECT {', '.join(quote_identifier(n) for n in names)} FROM {quote_identifier(table)} LIMIT 50",
             max_rows=50,
         ).rows
         time_column = time_column or detect_datetime_column(columns, sample)
+        if time_column and not self._redaction.filterable(db_id, time_column):
+            raise BadRequest(f"A coluna temporal '{time_column}' é mascarada.")
 
         agg_fn = {"avg": "AVG", "sum": "SUM", "max": "MAX", "min": "MIN", "count": "COUNT"}.get(agg)
         if agg_fn is None:

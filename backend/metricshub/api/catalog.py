@@ -8,7 +8,7 @@ from flask import Blueprint, current_app, jsonify
 
 from ..db import DatabaseRegistry
 from ..errors import NotFound
-from .dependencies import open_database, settings
+from .dependencies import open_database, redaction, settings
 
 bp = Blueprint("catalog", __name__, url_prefix="/api")
 _STARTED_AT = time.monotonic()
@@ -30,6 +30,7 @@ def health():
                 "raw_sql": current_app.config.get("RAW_SQL_ENABLED", False),
                 "downloads": cfg.security.allow_downloads,
                 "metrics": len(cfg.metrics.sources),
+                "redaction": redaction().enabled,
             },
         }
     )
@@ -54,6 +55,7 @@ def database_detail(db_id: str):
             "description": db_config.description,
             "exists": db_config.path.is_file(),
             "size_bytes": db_config.path.stat().st_size if db_config.path.is_file() else 0,
+            "redaction": redaction().describe(db_id),
             "overview": payload,
         }
     )

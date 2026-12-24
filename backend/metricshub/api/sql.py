@@ -6,7 +6,7 @@ from flask import Blueprint, current_app, jsonify, request
 
 from ..errors import BadRequest, Forbidden
 from ..sql_guard import validate_readonly_sql
-from .dependencies import open_database, settings
+from .dependencies import open_database, redaction, settings
 
 bp = Blueprint("sql", __name__, url_prefix="/api/sql")
 _MAX_ROWS = 500
@@ -34,10 +34,14 @@ def run_query(db_id: str):
     with open_database(db_id) as (db, _cfg):
         result = db.execute(statement, max_rows=limit)
 
+    # O SQL livre não escapa do mascaramento: aliases também são inspecionados.
+    rows, redacted_names = redaction().redact_tabular(db_id, result.columns, result.rows)
+
     return jsonify(
         {
             "columns": result.columns,
-            "rows": result.rows,
+            "redacted_columns": redacted_names,
+            "rows": rows,
             "row_count": len(result.rows),
             "truncated": result.truncated,
             "duration_ms": result.duration_ms,

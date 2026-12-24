@@ -18,6 +18,7 @@ import {
   Hash,
   KeyRound,
   Rows3,
+  ShieldCheck,
   Type,
 } from 'lucide-react';
 
@@ -139,6 +140,12 @@ export function DataGrid({
         </div>
 
         <div className="ml-auto flex items-center gap-1">
+          {data?.redacted?.enabled && (
+            <Badge tone="info" title={`Mascaradas: ${data.redacted.columns.join(', ')}`}>
+              <ShieldCheck className="h-3 w-3" />
+              {data.redacted.columns.length} mascarada(s)
+            </Badge>
+          )}
           <div className="relative">
             <button
               type="button"
@@ -239,6 +246,12 @@ export function DataGrid({
                     <span className="font-mono text-[11px] text-ink">{column.name}</span>
                     {column.primary_key && (
                       <KeyRound className="h-3 w-3 text-warn" aria-label="chave primária" />
+                    )}
+                    {column.redacted && (
+                      <ShieldCheck
+                        className="h-3 w-3 text-info"
+                        aria-label="coluna mascarada pelo servidor"
+                      />
                     )}
                     {sort.column === column.name ? (
                       sort.direction === 'asc' ? (

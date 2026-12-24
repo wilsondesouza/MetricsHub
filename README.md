@@ -4,8 +4,13 @@ Visualizador de bancos **SQLite** com foco em segurança, performance e leitura 
 dados: catálogo de bancos, explorador de tabelas com filtros, perfil de colunas,
 séries temporais configuráveis e painel de métricas com atualização ao vivo.
 
-![Catálogo](https://i.ibb.co/ZzwDRb1L/catalogo.png)
-![Explorador de dados](https://i.ibb.co/WWYZ3VwQ/registros.png)
+> Reescrita do projeto original (`Flask + HTML/CSS/JS`) com backend Flask
+> modularizado e frontend **React + TypeScript**. Toda a análise do código
+> original — incluindo as falhas encontradas — está em
+> [`docs/01-analise-do-codigo-original.md`](docs/01-analise-do-codigo-original.md).
+
+![Catálogo](docs/img/catalogo.png)
+![Explorador de dados](docs/img/registros.png)
 
 ---
 
@@ -27,7 +32,8 @@ séries temporais configuráveis e painel de métricas com atualização ao vivo
 
 | Área | O que mudou |
 |---|---|
-| **Segurança** | SQLite sempre em `mode=ro` + `query_only` + autorizador; identificadores validados e citados; auth por modo (`local`/`token`); rate limit; timeout por consulta; CSP e headers; erros sem stack trace |
+| **Segurança** | SQLite sempre em `mode=ro` + `query_only` + autorizador; identificadores validados e citados; auth por modo (`local`/`token`); IP real atrás de proxy (`trusted_proxies`); rate limit; timeout por consulta; CSP e headers; erros sem stack trace |
+| **LGPD** | Mascaramento de dados sensíveis por coluna (e-mail, telefone, CPF/CNPJ, nomes, tokens) aplicado no servidor — vale para UI, exportações e SQL; sem oráculo de filtro |
 | **Arquitetura** | application factory, 4 blueprints, serviços isolados, configuração tipada (`pydantic`), 48 testes |
 | **Performance** | cache TTL para contagens/perfis, limites de página/exportação, ~1 ms por página de 50 linhas |
 | **Frontend** | React 18 + TypeScript + Vite + Tailwind + React Query + Recharts; temas claro/escuro; atalhos ⌘K; deep-links |
@@ -82,6 +88,8 @@ scripts/                geração dos bancos de exemplo
 docs/                   análise do original, arquitetura, backlog
 ```
 
+Detalhes em [`docs/02-arquitetura.md`](docs/02-arquitetura.md).
+
 ---
 
 ## Configuração
@@ -118,14 +126,52 @@ warn_at = 70
 crit_at = 90
 ```
 
+### Mascaramento de dados (LGPD)
+
+Ligue em `config/config.toml` e ajuste os globs ao seu schema:
+
+```toml
+[redaction]
+enabled = true
+
+[[redaction.rules]]
+name = "emails"
+kind = "email"
+columns = ["*email*", "*e_mail*"]
+
+[[redaction.rules]]
+name = "documentos"
+kind = "cpf"                       # ou "cnpj"
+columns = ["cpf", "documento"]
+```
+
+Colunas mascaradas aparecem com ícone de escudo na UI, não podem ser filtradas
+ou ordenadas (evita inferir o valor) e saem mascaradas também no CSV/JSON e no
+editor SQL. Exceção por regra: `allow_filtering = true`.
+
+### Atrás de proxy reverso
+
+```toml
+[server]
+host = "127.0.0.1"
+trusted_proxies = ["127.0.0.1", "::1"]   # IP/CIDR do seu Nginx
+```
+
+Sem isso, todos os clientes chegam como `127.0.0.1` e `auth_mode = "local"` +
+rate limit deixam de proteger. Guia completo: [`docs/04-deploy-nginx.md`](docs/04-deploy-nginx.md).
+
 Variáveis de ambiente úteis: `METRICHUB_AUTH_MODE`, `METRICHUB_API_TOKEN`,
-`METRICHUB_PORT`, `METRICHUB_ALLOW_RAW_SQL`, `METRICHUB_CORS_ORIGINS`.
+`METRICHUB_PORT`, `METRICHUB_ALLOW_RAW_SQL`, `METRICHUB_CORS_ORIGINS`,
+`METRICHUB_ROOT`, `METRICHUB_CONFIG`.
 Veja [`.env.example`](.env.example).
 
 Inspecione o catálogo pela CLI:
 
 ```bash
-cd backend && flask --app metricshub databases check
+cd backend
+flask --app metricshub databases check   # valida cada banco
+flask --app metricshub databases list    # id, nome, caminho, disponibilidade
+flask --app metricshub health            # resumo do servidor
 ```
 
 ---
@@ -159,9 +205,17 @@ Erros seguem o envelope `{"error": {"code", "message", "request_id"}}`.
   são parametrizados (sem concatenação de SQL).
 - `auth_mode`: `local` (padrão, rede privada), `loopback`, `token` ou `none`.
 - Exportação e SQL livre têm limites e são desativados/configuráveis.
+- **Mascaramento (LGPD)** declarativo: colunas sensíveis são mascaradas na
+  resposta, ficam fora de filtros/busca por padrão e são mascaradas também nas
+  exportações e no editor SQL.
+- **Atrás de proxy reverso**, o IP real vem de `X-Forwarded-For` apenas quando a
+  conexão vem de `server.trusted_proxies` — sem isso `auth_mode=local` e o rate
+  limit seriam ilusórios.
 - CSP sem `unsafe-inline` para scripts; `frame-ancestors` configurável;
   `X-Content-Type-Options`, `Referrer-Policy` e `Permissions-Policy` padrão.
 - Container não-root, `cap_drop: ALL`, rootfs somente-leitura.
+
+Política completa, modelo de ameaça e checklist de deploy: [`SECURITY.md`](SECURITY.md).
 
 > **Antes de expor publicamente:** use `auth_mode=token` (ou SSO), TLS no proxy
 > reverso, monte bancos como `:ro` e defina `allow_embedding=false`.
@@ -199,3 +253,13 @@ Recomendações: TLS no proxy reverso, volume de bancos `:ro`,
 Os bancos são lidos no lugar — a aplicação **não** cria nem migra schemas.
 
 ---
+
+## Documentação
+
+| Documento | Conteúdo |
+|---|---|
+| [`docs/01-analise-do-codigo-original.md`](docs/01-analise-do-codigo-original.md) | funcionalidades, 10 falhas de segurança, bugs e problemas de UX do código original |
+| [`docs/02-arquitetura.md`](docs/02-arquitetura.md) | estrutura, camadas, decisões e contrato da API |
+| [`docs/03-melhorias-e-backlog.md`](docs/03-melhorias-e-backlog.md) | o que foi implementado, trade-offs, roadmap e desenho do próximo item |
+| [`docs/04-deploy-nginx.md`](docs/04-deploy-nginx.md) | revisão da config Nginx, TLS com CA local e checklist de deploy |
+| [`SECURITY.md`](SECURITY.md) | política de segurança e checklist de implantação |

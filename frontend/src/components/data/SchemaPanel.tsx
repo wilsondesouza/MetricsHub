@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Columns3, Fingerprint, GitBranch, KeyRound, Link2 } from 'lucide-react';
+import { Columns3, Fingerprint, GitBranch, KeyRound, Link2, ShieldCheck } from 'lucide-react';
 
 import type { TableSchema } from '../../lib/types';
 import { Badge } from '../ui/Primitives';
@@ -55,7 +55,14 @@ export function SchemaPanel({ schema }: { schema: TableSchema }) {
                   </td>
                   <td className="px-3 py-1.5 text-subtle">{column.type || '—'}</td>
                   <td className="px-3 py-1.5">
-                    <Badge>{column.kind}</Badge>
+                    <span className="inline-flex items-center gap-1">
+                      <Badge>{column.kind}</Badge>
+                      {column.redacted && (
+                        <Badge tone="info" title="Valores mascarados na API, exportações e gráficos">
+                          <ShieldCheck className="h-3 w-3" /> mascarada
+                        </Badge>
+                      )}
+                    </span>
                   </td>
                   <td className="px-3 py-1.5 text-subtle">
                     {[column.primary_key && 'PK', column.not_null && 'NOT NULL']

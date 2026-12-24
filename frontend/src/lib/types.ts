@@ -33,6 +33,8 @@ export interface ColumnInfo {
   default: string | null;
   primary_key: boolean;
   kind: ColumnKind;
+  /** Coluna mascarada pelo servidor (LGPD). */
+  redacted?: boolean;
 }
 
 export interface IndexInfo {
@@ -81,6 +83,7 @@ export interface RowsResponse {
   table: string;
   columns: ColumnInfo[];
   rows: Record<string, CellValue>[];
+  redacted: { enabled: boolean; columns: string[] };
   pagination: PageInfo;
   query_ms: number;
   order: { column: string | null; direction: 'asc' | 'desc' } | null;
@@ -128,6 +131,7 @@ export interface ColumnProfileBase {
 
 export interface ProfileResponse {
   table: string;
+  redacted_columns: string[];
   row_total: number;
   sampled_rows: number;
   sampled: boolean;
@@ -190,7 +194,12 @@ export interface HealthResponse {
   uptime_seconds: number;
   auth_mode: 'none' | 'loopback' | 'token';
   databases: { total: number; available: number };
-  features: { raw_sql: boolean; downloads: boolean; metrics: number };
+  features: {
+    raw_sql: boolean;
+    downloads: boolean;
+    metrics: number;
+    redaction: boolean;
+  };
 }
 
 export interface ApiErrorBody {

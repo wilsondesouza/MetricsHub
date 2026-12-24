@@ -3,32 +3,60 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
+import logging
 import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
 from typing import Any
 
-from flask import Flask, Response, g, request
+from flask import Flask, Response, current_app, g, request
 
 from .errors import Forbidden
 from .settings import AppSettings
+
+logger = logging.getLogger("metricshub.security")
 
 _LOCAL_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
 _PUBLIC_PREFIXES = ("/api/health",)
 
 
-def _is_private_ip(address: str | None) -> bool:
-    """RFC1918 + link-local + loopback (usado pelo modo 'local')."""
-    if not address:
-        return False
-    try:
-        import ipaddress
+# Faixas que o ``ipaddress`` não classifica como privadas mas que são internas
+# na prática: CGNAT (RFC 6598, comum em provedores e em VPNs como Tailscale).
+_INTERNAL_NETWORKS = tuple(
+    ipaddress.ip_network(cidr) for cidr in ("100.64.0.0/10",)
+)
 
-        ip = ipaddress.ip_address(address)
+
+def _normalize_ip(address: str | None) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """Converte para ``ipaddress`` e desfaz o mapeamento IPv4-em-IPv6.
+
+    Sockets dual-stack entregam ``::ffff:127.0.0.1`` em vez de ``127.0.0.1``.
+    Sem normalizar, uma entrada ``trusted_proxies = ["127.0.0.1"]`` não casaria
+    com o proxy e o ``X-Forwarded-For`` seria ignorado por completo.
+    """
+    if not address:
+        return None
+    try:
+        ip = ipaddress.ip_address(address.strip())
     except ValueError:
+        return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return mapped or ip
+
+
+def _is_private_ip(address: str | None) -> bool:
+    """RFC1918 + link-local + loopback + CGNAT (usado pelo modo 'local')."""
+    ip = _normalize_ip(address)
+    if ip is None:
         return False
-    return ip.is_loopback or ip.is_private or ip.is_link_local
+    return (
+        ip.is_loopback
+        or ip.is_private
+        or ip.is_link_local
+        or any(ip in network for network in _INTERNAL_NETWORKS)
+    )
 
 
 class RateLimiter:
@@ -55,15 +83,68 @@ class RateLimiter:
         return True, 0
 
 
+def _parse_networks(entries: list[str]) -> list[ipaddress._BaseNetwork]:
+    networks: list[ipaddress._BaseNetwork] = []
+    for entry in entries:
+        candidate = (entry or "").strip()
+        if not candidate:
+            continue
+        try:
+            network = ipaddress.ip_network(candidate, strict=False)
+        except ValueError:
+            logger.warning("trusted_proxies: entrada inválida ignorada: %r", entry)
+            continue
+        networks.append(network)
+    return networks
+
+
+def _is_trusted_proxy(address: str | None, networks: list[ipaddress._BaseNetwork]) -> bool:
+    ip = _normalize_ip(address)
+    if ip is None:
+        return False
+    return any(ip in network for network in networks)
+
+
+def resolve_client_ip() -> str:
+    """IP real do cliente, considerando apenas proxies explicitamente confiáveis.
+
+    Percorre ``X-Forwarded-For`` da direita para a esquerda (o último elemento é
+    o mais próximo do servidor) e para no primeiro endereço que não seja um
+    proxy confiável. Sem ``trusted_proxies`` corretamente configurado, qualquer
+    cliente poderia forjar o próprio IP e anular auth_mode=local e o rate limit.
+    """
+    remote = request.remote_addr or ""
+    normalized_remote = _normalize_ip(remote)
+    networks = current_app.extensions.get("metricshub.trusted_proxies") or []
+    if not _is_trusted_proxy(remote, networks):
+        return str(normalized_remote or remote)
+
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    chain = [part.strip() for part in forwarded.split(",") if part.strip()]
+    for candidate in reversed(chain):
+        ip = _normalize_ip(candidate)
+        if ip is None:
+            continue
+        if not _is_trusted_proxy(str(ip), networks):
+            return str(ip)
+    return str(normalized_remote or remote)
+
+
 def client_key() -> str:
-    return request.remote_addr or "unknown"
+    return resolve_client_ip() or "unknown"
 
 
 def is_loopback_request() -> bool:
-    return request.remote_addr in _LOCAL_ADDRESSES
+    ip = _normalize_ip(resolve_client_ip())
+    if ip is None:
+        return False
+    return ip.is_loopback or str(ip) in _LOCAL_ADDRESSES
 
 
 def setup_security(app: Flask, settings: AppSettings) -> None:
+    app.extensions["metricshub.trusted_proxies"] = _parse_networks(
+        settings.server.trusted_proxies
+    )
     limiter = RateLimiter(
         settings.security.rate_limit.requests_per_minute,
         settings.security.rate_limit.burst,
@@ -97,7 +178,7 @@ def setup_security(app: Flask, settings: AppSettings) -> None:
                 "Use security.auth_mode='token' para acesso remoto.",
                 403,
             )
-        if mode == "local" and not _is_private_ip(request.remote_addr):
+        if mode == "local" and not _is_private_ip(resolve_client_ip()):
             return _json_error(
                 "forbidden",
                 "Acesso permitido apenas a partir do host ou de rede privada. "

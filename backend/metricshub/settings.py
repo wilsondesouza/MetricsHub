@@ -14,6 +14,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from .redaction import RedactionRule, RedactionSettings
+
 AuthMode = Literal["none", "loopback", "local", "token"]
 TimestampFormat = Literal["auto", "iso8601", "unixepoch", "unixepoch_ms"]
 
@@ -30,6 +32,11 @@ class ServerSettings(BaseModel):
     port: int = Field(default=7050, ge=1, le=65535)
     debug: bool = False
     workers: int = Field(default=1, ge=1, le=32)
+    # Somente conexões vindas destes endereços/rede podem definir
+    # X-Forwarded-For / X-Forwarded-Proto. Sem isso, qualquer cliente poderia
+    # forjar o próprio IP e anular auth_mode=local e o rate limit.
+    # Aceita IPs e CIDRs. Ex.: ["127.0.0.1", "::1", "172.16.0.0/12"]
+    trusted_proxies: list[str] = Field(default_factory=lambda: ["127.0.0.1", "::1"])
 
 
 class RateLimitSettings(BaseModel):
@@ -93,6 +100,8 @@ class DatabaseConfig(BaseModel):
     description: str = ""
     path: Path
     readonly: bool | None = None  # None = herda de DatabaseSettings.read_only
+    # Regras de mascaramento específicas deste banco (ver metricshub/redaction.py)
+    redact: list[RedactionRule] = Field(default_factory=list)
 
     @field_validator("id")
     @classmethod
@@ -148,6 +157,7 @@ class MetricsSettings(BaseModel):
 
 class AppSettings(BaseModel):
     server: ServerSettings = Field(default_factory=ServerSettings)
+    redaction: RedactionSettings = Field(default_factory=lambda: RedactionSettings())
     security: SecuritySettings = Field(default_factory=SecuritySettings)
     database: DatabaseSettings = Field(default_factory=DatabaseSettings)
     pagination: PaginationSettings = Field(default_factory=PaginationSettings)

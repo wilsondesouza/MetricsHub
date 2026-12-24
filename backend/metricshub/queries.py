@@ -10,6 +10,7 @@ from . import schema
 from .cache import TTLCache
 from .db import Database, quote_identifier, rows_to_dicts
 from .errors import BadRequest, ColumnNotFound
+from .redaction import RedactionPolicy
 from .settings import AppSettings
 
 SortOrder = Literal["asc", "desc"]
@@ -64,9 +65,12 @@ def _coerce_number(value: str | None) -> Any:
 
 
 class TableQueryService:
-    def __init__(self, settings: AppSettings, cache: TTLCache) -> None:
+    def __init__(
+        self, settings: AppSettings, cache: TTLCache, redaction: RedactionPolicy
+    ) -> None:
         self._settings = settings
         self._cache = cache
+        self._redaction = redaction
 
     # ------------------------------------------------------------------ #
     def count_rows(self, db_id: str, db: Database, table: str) -> int:
@@ -111,18 +115,32 @@ class TableQueryService:
         if search:
             if len(search) > _MAX_SEARCH_TERM:
                 raise BadRequest(f"Termo de busca excede {_MAX_SEARCH_TERM} caracteres.")
+            # Colunas mascaradas ficam fora da busca: caso contrário a busca
+            # funcionaria como oráculo para descobrir o valor real.
+            searchable = self._redaction.searchable_columns(db_id, column_names)
+            if not searchable:
+                raise BadRequest(
+                    "Todas as colunas desta tabela são mascaradas; a busca global "
+                    "está desabilitada para evitar inferência de dados sensíveis."
+                )
             escaped = _escape_like(search)
             like_clauses = [
-                f"CAST({quote_identifier(col)} AS TEXT) LIKE ? ESCAPE '\\'" for col in column_names
+                f"CAST({quote_identifier(col)} AS TEXT) LIKE ? ESCAPE '\\'"
+                for col in searchable
             ]
             where_clauses.append("(" + " OR ".join(like_clauses) + ")")
-            params.extend([f"%{escaped}%"] * len(column_names))
+            params.extend([f"%{escaped}%"] * len(searchable))
 
         for flt in filters or []:
             if flt.column not in column_names:
                 raise ColumnNotFound(f"Coluna '{flt.column}' não existe em '{table}'.")
             if flt.operator not in _OPERATORS:
                 raise BadRequest(f"Operador inválido: {flt.operator}")
+            if not self._redaction.filterable(db_id, flt.column):
+                raise BadRequest(
+                    f"A coluna '{flt.column}' é mascarada e não pode ser usada em filtros "
+                    "(isso permitiria inferir o valor real)."
+                )
             sql_fragment, values = flt.to_sql(quote_identifier(flt.column))
             where_clauses.append(sql_fragment)
             params.extend(values)
@@ -132,6 +150,11 @@ class TableQueryService:
         if sort:
             if sort not in column_names:
                 raise ColumnNotFound(f"Coluna de ordenação '{sort}' não existe em '{table}'.")
+            if not self._redaction.filterable(db_id, sort):
+                raise BadRequest(
+                    f"A coluna '{sort}' é mascarada e não pode ser usada para ordenação "
+                    "(a ordem revelaria o valor real)."
+                )
             direction = "DESC" if order == "desc" else "ASC"
             order_sql = f" ORDER BY {quote_identifier(sort)} {direction}"
         else:
@@ -150,10 +173,20 @@ class TableQueryService:
         )
         result = db.execute(sql, [*params, page_size, offset], max_rows=page_size)
 
+        rows = rows_to_dicts(result.columns, result.rows)
+        rows, redacted_columns = self._redaction.redact_rows(db_id, column_names, rows)
+
         return {
             "table": table,
-            "columns": columns,
-            "rows": rows_to_dicts(result.columns, result.rows),
+            "columns": [
+                {**column, "redacted": column["name"] in redacted_columns}
+                for column in columns
+            ],
+            "rows": rows,
+            "redacted": {
+                "enabled": bool(redacted_columns),
+                "columns": redacted_columns,
+            },
             "pagination": {
                 "page": page,
                 "page_size": page_size,

@@ -13,15 +13,17 @@ from flask import Response, stream_with_context
 from . import schema
 from .db import Database, quote_identifier, serialize_value
 from .errors import PayloadTooLarge
+from .redaction import RedactionPolicy
 from .settings import AppSettings
 
 
 class ExportService:
-    def __init__(self, settings: AppSettings) -> None:
+    def __init__(self, settings: AppSettings, redaction: RedactionPolicy) -> None:
         self._settings = settings
+        self._redaction = redaction
 
     def export(
-        self, db: Database, table: str, fmt: str = "csv"
+        self, db_id: str, db: Database, table: str, fmt: str = "csv"
     ) -> Response:
         if not self._settings.security.allow_downloads:
             raise PayloadTooLarge("Exportações estão desabilitadas nesta instalação.")
@@ -39,6 +41,18 @@ class ExportService:
         select_cols = ", ".join(quote_identifier(c) for c in columns)
         sql = f"SELECT {select_cols} FROM {quote_identifier(table)}"
         filename = f"{table}.{fmt}"
+        # Mascaramento também na exportação: o arquivo não pode ser uma porta
+        # dos dados que a UI esconde.
+        redacted_names = self._redaction.redacted_columns(db_id, columns)
+        has_value_rules = bool(self._redaction.rules_for(db_id))
+
+        def mask_row(row: tuple) -> list[Any]:
+            if not (redacted_names or has_value_rules):
+                return list(row)
+            masked: list[Any] = []
+            for column, value in zip(columns, row, strict=False):
+                masked.append(self._redaction.redact_value(db_id, column, value))
+            return masked
 
         # A conexão precisa sobreviver ao streaming da resposta: quem abre pela
         # rota NÃO deve fechá-la antes do gerador terminar. O fechamento ocorre
@@ -51,7 +65,8 @@ class ExportService:
                 )
                 first = True
                 for row in db.iterate(sql):
-                    payload = {c: serialize_value(v) for c, v in zip(columns, row)}
+                    values = mask_row(row)
+                    payload = {c: serialize_value(v) for c, v in zip(columns, values, strict=False)}
                     yield ("" if first else ",") + json.dumps(payload, ensure_ascii=False)
                     first = False
                 yield "]}"
@@ -79,7 +94,7 @@ class ExportService:
                 buffer.seek(0)
                 buffer.truncate(0)
                 for row in db.iterate(sql):
-                    writer.writerow([_csv_cell(v) for v in row])
+                    writer.writerow([_csv_cell(v) for v in mask_row(row)])
                     yield buffer.getvalue()
                     buffer.seek(0)
                     buffer.truncate(0)
@@ -96,6 +111,8 @@ class ExportService:
 def _csv_cell(value: Any) -> Any:
     if isinstance(value, bytes):
         return value.hex()
+    if isinstance(value, dict):  # BLOB já serializado pelo mascaramento
+        return json.dumps(value, ensure_ascii=False)
     return value
 
 

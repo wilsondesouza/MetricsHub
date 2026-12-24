@@ -21,6 +21,7 @@ from .export import ExportService
 from .metrics import MetricsService
 from .profile import ProfileService
 from .queries import TableQueryService
+from .redaction import RedactionPolicy
 from .security import setup_security
 from .settings import load_settings
 
@@ -42,6 +43,13 @@ def create_app(config_path: str | os.PathLike[str] | None = None) -> Flask:
         MAX_CONTENT_LENGTH=256 * 1024,
     )
 
+    cache = TTLCache()
+    registry = DatabaseRegistry(settings)
+    redaction = RedactionPolicy(
+        settings.redaction,
+        [db.id for db in settings.databases],
+    )
+
     logging.basicConfig(
         level=logging.DEBUG if settings.server.debug else logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s :: %(message)s",
@@ -50,21 +58,33 @@ def create_app(config_path: str | os.PathLike[str] | None = None) -> Flask:
         logger.warning(
             "auth_mode='none': a API está sem autenticação. NÃO use em rede compartilhada."
         )
+    if redaction.enabled:
+        logger.info(
+            "Mascaramento ativo: %d regra(s) em %d banco(s).",
+            redaction.configured_rules(),
+            len(settings.databases),
+        )
+    else:
+        logger.info("Mascaramento de dados desabilitado (redaction.enabled = false).")
 
-    cache = TTLCache()
-    registry = DatabaseRegistry(settings)
     app.extensions["metricshub.registry"] = registry
     app.extensions["metricshub.cache"] = cache
-    app.extensions["metricshub.query_service"] = TableQueryService(settings, cache)
-    app.extensions["metricshub.profile_service"] = ProfileService(settings, cache)
+    app.extensions["metricshub.redaction"] = redaction
+    app.extensions["metricshub.query_service"] = TableQueryService(settings, cache, redaction)
+    app.extensions["metricshub.profile_service"] = ProfileService(settings, cache, redaction)
     app.extensions["metricshub.metrics_service"] = MetricsService(settings)
-    app.extensions["metricshub.export_service"] = ExportService(settings)
+    app.extensions["metricshub.export_service"] = ExportService(settings, redaction)
     app.extensions["metricshub.settings"] = settings
 
     setup_security(app, settings)
     register_error_handlers(app)
     register_api(app)
     _register_spa(app, settings)
+
+    # Import tardio: cli.py usa current_app e importa este pacote.
+    from .cli import init_app as init_cli
+
+    init_cli(app)
 
     return app
 

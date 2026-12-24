@@ -7,10 +7,13 @@
 # ============================================================================
 
 [server]
-host = "127.0.0.1"          # 0.0.0.0 permite acesso via proxy/container; restrinja em produção
+host = "127.0.0.1"       # atrás de proxy reverso, escute só no loopback
 port = 7050
 debug = false
 workers = 1
+# Só estas origens podem declarar X-Forwarded-For / X-Forwarded-Proto.
+# Ajuste para o endereço do seu Nginx (ou a rede dele, ex.: "172.16.0.0/12").
+trusted_proxies = ["127.0.0.1", "::1"]
 
 [security]
 # "loopback"  -> apenas 127.0.0.1 / ::1 acessam a API
@@ -115,3 +118,46 @@ unit = "W"
 max = 15
 warn_at = 9
 crit_at = 13
+
+# ============================================================================
+# Mascaramento de dados sensíveis (LGPD)
+# ----------------------------------------------------------------------------
+# Aplicado no servidor: vale para a UI, exportações e editor SQL. Colunas
+# mascaradas também ficam fora de filtros, ordenação e busca global por padrão,
+# para não servirem de oráculo. Ajuste os globs ao SEU schema antes de ativar.
+# ============================================================================
+[redaction]
+enabled = false            # ligue depois de revisar as regras abaixo
+
+[[redaction.rules]]
+name = "emails"
+kind = "email"             # j***@dominio.com
+columns = ["*email*", "*e_mail*"]
+
+[[redaction.rules]]
+name = "telefones"
+kind = "phone"             # ***4321
+columns = ["*telefone*", "*phone*", "*celular*"]
+
+[[redaction.rules]]
+name = "documentos"
+kind = "cpf"               # ***01  (use kind = "cnpj" para 14 dígitos)
+columns = ["cpf", "*cpf_*", "documento", "cnpj"]
+
+[[redaction.rules]]
+name = "nomes"
+kind = "name"              # A. B. S.
+columns = ["full_name", "nome_completo"]
+
+[[redaction.rules]]
+name = "segredos-em-texto-livre"
+kind = "token"
+# Mascara apenas o trecho sensível dentro de textos (notes, properties, ...)
+value_pattern = "(?i)(token|senha|password|api[_-]?key)\\s*[:=]\\s*[^\\s,;\"]+"
+
+# Exemplo de exceção: mascarar a coluna, mas permitir filtro/ordenação nela.
+# [[redaction.rules]]
+# name = "matricula"
+# kind = "partial"
+# columns = ["matricula"]
+# allow_filtering = true

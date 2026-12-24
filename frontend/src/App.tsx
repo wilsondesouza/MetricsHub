@@ -35,7 +35,7 @@ export default function App() {
           </AppShell>
         }
       />
-      <Route path="/settings" element={<Navigate to="/settings" replace />} />
+      <Route path="/settings" element={<Navigate to="/preferences" replace />} />
       <Route
         path="/preferences"
         element={

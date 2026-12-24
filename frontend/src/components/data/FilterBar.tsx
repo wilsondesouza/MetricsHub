@@ -35,7 +35,8 @@ interface FilterBarProps {
 
 export function FilterBar({ columns, search, onSearchChange, filters, onFiltersChange }: FilterBarProps) {
   const [open, setOpen] = useState(false);
-  const [column, setColumn] = useState(columns[0]?.name ?? '');
+  const firstFilterable = columns.find((item) => !item.redacted)?.name ?? '';
+  const [column, setColumn] = useState(firstFilterable);
   const [operator, setOperator] = useState('eq');
   const [value, setValue] = useState('');
 
@@ -85,8 +86,14 @@ export function FilterBar({ columns, search, onSearchChange, filters, onFiltersC
               className="rounded border bg-surface-raised px-2 py-1.5 text-xs text-ink"
             >
               {columns.map((item) => (
-                <option key={item.name} value={item.name}>
+                <option
+                  key={item.name}
+                  value={item.name}
+                  disabled={item.redacted}
+                  title={item.redacted ? 'Coluna mascarada: filtro desabilitado' : undefined}
+                >
                   {item.name}
+                  {item.redacted ? ' (mascarada)' : ''}
                 </option>
               ))}
             </select>

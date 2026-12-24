@@ -67,6 +67,7 @@ def table_timeline(db_id: str, table: str):
     with open_database(db_id) as (db, _cfg):
         return jsonify(
             profile_service().timeline(
+                db_id,
                 db,
                 table,
                 value_column=value_column,
@@ -85,7 +86,7 @@ def table_export(db_id: str, table: str):
     registry = current_app.extensions["metricshub.registry"]
     db = registry.open(db_id)
     try:
-        return export_service().export(db, table, fmt)
+        return export_service().export(db_id, db, table, fmt)
     except Exception:
         db.close()
         raise

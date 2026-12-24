@@ -114,6 +114,8 @@ export function SettingsPage() {
           <dd className="text-ink">{health.data?.features.raw_sql ? 'habilitado' : 'desabilitado'}</dd>
           <dt className="text-muted">Exportações</dt>
           <dd className="text-ink">{health.data?.features.downloads ? 'habilitadas' : 'desabilitadas'}</dd>
+          <dt className="text-muted">Mascaramento de dados</dt>
+          <dd className="text-ink">{health.data?.features.redaction ? 'ativo' : 'desativado'}</dd>
         </dl>
       </Section>
     </div>

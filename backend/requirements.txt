@@ -1,6 +1,7 @@
 # Runtime
 Flask>=3.1,<4
 pydantic>=2.9,<3
-# Opcional: só necessário se o frontend for servido de outra origem (ex.: Vite em dev)
+# Necessário apenas quando o frontend é servido de outra origem (CORS).
+# O import no código é opcional: sem o pacote, a API continua funcionando.
 flask-cors>=6.0,<7
 python-dotenv

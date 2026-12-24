@@ -13,6 +13,7 @@ from ..export import ExportService
 from ..metrics import MetricsService
 from ..profile import ProfileService
 from ..queries import TableQueryService
+from ..redaction import RedactionPolicy
 from ..settings import AppSettings
 
 
@@ -49,3 +50,7 @@ def export_service() -> ExportService:
 
 def cache() -> TTLCache:
     return current_app.extensions["metricshub.cache"]
+
+
+def redaction() -> RedactionPolicy:
+    return current_app.extensions["metricshub.redaction"]

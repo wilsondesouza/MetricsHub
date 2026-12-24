@@ -3,7 +3,7 @@
 # ============================================================================
 .DEFAULT_GOAL := help
 PYTHON ?= python3
-VENV   ?= venv
+VENV   ?= .venv
 
 .PHONY: help setup seed dev backend frontend build test lint clean docker docker-run
 
@@ -20,7 +20,7 @@ seed: ## Gera os bancos SQLite de demonstração em sample_data/
 	$(PYTHON) scripts/generate_sample_data.py
 
 backend: ## Sobe a API Flask em http://127.0.0.1:7050
-	cd backend && ../$(VENV)/bin/python -m flask --app metricshub:create_app run --host 127.0.0.1 --port 7050
+	cd backend && ../$(VENV)/bin/python -m flask --app metricshub:create_app run --host 0.0.0.0 --port 7050
 
 frontend: ## Sobe o Vite em http://127.0.0.1:5173 (proxy /api -> :7050)
 	cd frontend && npm run dev
