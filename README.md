@@ -4,11 +4,6 @@ Visualizador de bancos **SQLite** com foco em segurança, performance e leitura 
 dados: catálogo de bancos, explorador de tabelas com filtros, perfil de colunas,
 séries temporais configuráveis e painel de métricas com atualização ao vivo.
 
-> Reescrita do projeto original (`Flask + HTML/CSS/JS`) com backend Flask
-> modularizado e frontend **React + TypeScript**. Toda a análise do código
-> original — incluindo as falhas encontradas — está em
-> [`docs/01-analise-do-codigo-original.md`](docs/01-analise-do-codigo-original.md).
-
 ![Catálogo](docs/img/catalogo.png)
 ![Explorador de dados](docs/img/registros.png)
 
@@ -24,7 +19,7 @@ séries temporais configuráveis e painel de métricas com atualização ao vivo
 - [Segurança](#segurança)
 - [Testes e qualidade](#testes-e-qualidade)
 - [Deploy](#deploy)
-- [Documentação](#documentação)
+
 
 ---
 
@@ -215,11 +210,6 @@ Erros seguem o envelope `{"error": {"code", "message", "request_id"}}`.
   `X-Content-Type-Options`, `Referrer-Policy` e `Permissions-Policy` padrão.
 - Container não-root, `cap_drop: ALL`, rootfs somente-leitura.
 
-Política completa, modelo de ameaça e checklist de deploy: [`SECURITY.md`](SECURITY.md).
-
-> **Antes de expor publicamente:** use `auth_mode=token` (ou SSO), TLS no proxy
-> reverso, monte bancos como `:ro` e defina `allow_embedding=false`.
-
 ---
 
 ## Testes e qualidade
@@ -252,14 +242,3 @@ Recomendações: TLS no proxy reverso, volume de bancos `:ro`,
 `METRICHUB_AUTH_MODE=token`, backup do `config.toml` e do `.env` fora do Git.
 Os bancos são lidos no lugar — a aplicação **não** cria nem migra schemas.
 
----
-
-## Documentação
-
-| Documento | Conteúdo |
-|---|---|
-| [`docs/01-analise-do-codigo-original.md`](docs/01-analise-do-codigo-original.md) | funcionalidades, 10 falhas de segurança, bugs e problemas de UX do código original |
-| [`docs/02-arquitetura.md`](docs/02-arquitetura.md) | estrutura, camadas, decisões e contrato da API |
-| [`docs/03-melhorias-e-backlog.md`](docs/03-melhorias-e-backlog.md) | o que foi implementado, trade-offs, roadmap e desenho do próximo item |
-| [`docs/04-deploy-nginx.md`](docs/04-deploy-nginx.md) | revisão da config Nginx, TLS com CA local e checklist de deploy |
-| [`SECURITY.md`](SECURITY.md) | política de segurança e checklist de implantação |

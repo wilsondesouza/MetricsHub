@@ -4,4 +4,3 @@ pydantic>=2.9,<3
 # Necessário apenas quando o frontend é servido de outra origem (CORS).
 # O import no código é opcional: sem o pacote, a API continua funcionando.
 flask-cors>=6.0,<7
-python-dotenv
